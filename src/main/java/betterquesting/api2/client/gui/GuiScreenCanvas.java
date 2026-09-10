@@ -212,6 +212,9 @@ public class GuiScreenCanvas extends GuiScreen implements IScene {
     // Remembers the last mouse buttons states. Required to fire release events
     private boolean[] mBtnState = new boolean[3];
 
+    /** LWJGL index of the thumb button that browsers use to go back. */
+    private static final int MOUSE_BUTTON_BACK = 3;
+
     @Override
     public void handleMouseInput() {
         super.handleMouseInput();
@@ -221,6 +224,10 @@ public class GuiScreenCanvas extends GuiScreen implements IScene {
         int k = Mouse.getEventButton();
         int SDX = (int) -Math.signum(Mouse.getEventDWheel());
         boolean flag = Mouse.getEventButtonState();
+
+        if (k == MOUSE_BUTTON_BACK && flag && BQ_Settings.mouseBackButton) {
+            this.navigateBack();
+        }
 
         if (k >= 0 && k < 3 && mBtnState[k] != flag) {
             if (flag) {
@@ -257,13 +264,17 @@ public class GuiScreenCanvas extends GuiScreen implements IScene {
         }
         if (this.onKeyTyped(c, keyCode)) return;
         if (keyCode == 14) { // BACKSPACE
-            if (this.mc.currentScreen instanceof GuiScreenCanvas) {
-                GuiScreenCanvas canvas = (GuiScreenCanvas) mc.currentScreen;
-                if (canvas.parent != null) {
-                    mc.displayGuiScreen(canvas.parent);
-                }
-            }
+            this.navigateBack();
         }
+    }
+
+    /**
+     * Returns to the screen this one was opened from. Does nothing while a popup is open or on the root screen.
+     */
+    protected boolean navigateBack() {
+        if (popup != null || parent == null) return false;
+        mc.displayGuiScreen(parent);
+        return true;
     }
 
     @Override
