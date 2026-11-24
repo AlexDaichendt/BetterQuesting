@@ -107,6 +107,11 @@ public class ConfigHandler {
             CATEGORY_GENERAL,
             false,
             "If true, quest lines with no currently visible quests are hidden from the quest line list. This property can be changed by the GUI.");
+        BQ_Settings.pinnedQuestLines = config.getStringList(
+            "Pinned quest lines",
+            CATEGORY_GENERAL,
+            new String[0],
+            "Quest line IDs pinned to the top of the quest line list. This property is changed by right-clicking a quest line.");
         BQ_Settings.viewMode = config.getBoolean(
             "View mode",
             CATEGORY_GENERAL,

@@ -51,6 +51,8 @@ public class BQ_Settings {
 
     public static boolean lockTray = true;
     public static boolean hideLockedQuestLines = false;
+    /** Quest line IDs pinned to the top of the quest line list, in pin order. */
+    public static String[] pinnedQuestLines = new String[0];
     public static boolean viewMode = false;
     public static boolean viewModeAllQuestLine = false;
     public static boolean viewModeBtn = false;
