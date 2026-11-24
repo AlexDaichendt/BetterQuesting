@@ -48,6 +48,8 @@ import betterquesting.api2.client.gui.controls.IPanelButton;
 import betterquesting.api2.client.gui.controls.PanelButton;
 import betterquesting.api2.client.gui.controls.PanelButtonQuest;
 import betterquesting.api2.client.gui.controls.PanelButtonStorage;
+import betterquesting.api2.client.gui.controls.PanelTextField;
+import betterquesting.api2.client.gui.controls.filters.FieldFilterString;
 import betterquesting.api2.client.gui.events.IPEventListener;
 import betterquesting.api2.client.gui.events.PEventBroadcaster;
 import betterquesting.api2.client.gui.events.PanelEvent;
@@ -114,8 +116,10 @@ public class GuiQuestLines extends GuiScreenCanvas implements IPEventListener, I
     private static UUID selectedLineId = null;
 
     private final List<Tuple2<Map.Entry<UUID, IQuestLine>, Integer>> visChapters = new ArrayList<>();
-    /** Fraction of counted quests completed per visible quest line, as drawn on its sidebar tab. */
-    private final Map<UUID, Float> chapterProgress = new HashMap<>();
+    /** {completed, total, claimable} quest counts per visible quest line, shown on its sidebar tab. */
+    private final Map<UUID, int[]> chapterCounts = new HashMap<>();
+    /** Lower-case filter text for the quest line list; empty shows every line. */
+    private static String chapterFilter = "";
 
     private CanvasQuestLine cvQuest;
 
@@ -299,7 +303,21 @@ public class GuiQuestLines extends GuiScreenCanvas implements IPEventListener, I
         });
         cvBackground.addPanel(cvChapterTray);
 
-        cvLines = new CanvasScrolling(new GuiTransform(GuiAlign.FULL_BOX, new GuiPadding(8, 20, 16, 8), 0));
+        PanelTextField<String> chapterFilterField = new PanelTextField<>(
+            new GuiTransform(GuiAlign.TOP_EDGE, new GuiPadding(8, 20, 16, -34), 0),
+            chapterFilter,
+            FieldFilterString.INSTANCE);
+        chapterFilterField.setWatermark(QuestTranslation.translate("betterquesting.gui.filter_quest_lines"));
+        chapterFilterField.enableClearingOnRightClick(true);
+        chapterFilterField.setCallback(text -> {
+            chapterFilter = text.trim()
+                .toLowerCase();
+            buildChapterList();
+        });
+        cvChapterTray.getCanvasOpen()
+            .addPanel(chapterFilterField);
+
+        cvLines = new CanvasScrolling(new GuiTransform(GuiAlign.FULL_BOX, new GuiPadding(8, 36, 16, 8), 0));
         cvChapterTray.getCanvasOpen()
             .addPanel(cvLines);
 
@@ -310,7 +328,7 @@ public class GuiQuestLines extends GuiScreenCanvas implements IPEventListener, I
         cvChapterTray.getCanvasOpen()
             .addPanel(txGlobalCompletion);
 
-        scLines = new PanelVScrollBar(new GuiTransform(GuiAlign.RIGHT_EDGE, new GuiPadding(-16, 8, 8, 8), 0));
+        scLines = new PanelVScrollBar(new GuiTransform(GuiAlign.RIGHT_EDGE, new GuiPadding(-16, 36, 8, 8), 0));
         cvLines.setScrollDriverY(scLines);
         cvChapterTray.getCanvasOpen()
             .addPanel(scLines);
@@ -950,7 +968,7 @@ public class GuiQuestLines extends GuiScreenCanvas implements IPEventListener, I
             .canUserEdit(mc.thePlayer);
         List<Map.Entry<UUID, IQuestLine>> lineList = QuestLineDatabase.INSTANCE.getOrderedEntries();
         this.visChapters.clear();
-        this.chapterProgress.clear();
+        this.chapterCounts.clear();
         UUID playerID = QuestingAPI.getQuestingUUID(mc.thePlayer);
 
         for (Map.Entry<UUID, IQuestLine> entry : lineList) {
@@ -1008,8 +1026,7 @@ public class GuiQuestLines extends GuiScreenCanvas implements IPEventListener, I
 
             visChapters.add(new Tuple2<>(entry, val));
 
-            int[] counts = countCompletion(ql, playerID);
-            chapterProgress.put(entry.getKey(), counts[1] > 0 ? (float) counts[0] / counts[1] : 0F);
+            chapterCounts.put(entry.getKey(), countCompletion(ql, playerID));
         }
 
         if (cvChapterTray.isTrayOpen()) buildChapterList();
@@ -1042,15 +1059,41 @@ public class GuiQuestLines extends GuiScreenCanvas implements IPEventListener, I
 
         int listW = cvLines.getTransform()
             .getWidth();
+        List<String> pinned = Arrays.asList(BQ_Settings.pinnedQuestLines);
+
+        List<Tuple2<Map.Entry<UUID, IQuestLine>, Integer>> ordered = new ArrayList<>();
+        for (String id : pinned) {
+            for (Tuple2<Map.Entry<UUID, IQuestLine>, Integer> chapter : visChapters) {
+                if (id.equals(
+                    chapter.getFirst()
+                        .getKey()
+                        .toString()))
+                    ordered.add(chapter);
+            }
+        }
+        for (Tuple2<Map.Entry<UUID, IQuestLine>, Integer> chapter : visChapters) {
+            if (!pinned.contains(
+                chapter.getFirst()
+                    .getKey()
+                    .toString()))
+                ordered.add(chapter);
+        }
 
         int row = 0;
-        for (int n = 0; n < visChapters.size(); n++) {
-            Map.Entry<UUID, IQuestLine> entry = visChapters.get(n)
-                .getFirst();
-            int vis = visChapters.get(n)
-                .getSecond();
+        for (Tuple2<Map.Entry<UUID, IQuestLine>, Integer> chapter : ordered) {
+            Map.Entry<UUID, IQuestLine> entry = chapter.getFirst();
+            int vis = chapter.getSecond();
 
             if (BQ_Settings.hideLockedQuestLines && (vis & 4) > 0) continue;
+
+            String name = QuestTranslation.translateQuestLineName(entry);
+            if (!chapterFilter.isEmpty() && !EnumChatFormatting.getTextWithoutFormattingCodes(name)
+                .toLowerCase()
+                .contains(chapterFilter)) continue;
+
+            boolean isPinned = pinned.contains(
+                entry.getKey()
+                    .toString());
 
             cvLines.addPanel(
                 new PanelGeneric(
@@ -1073,13 +1116,30 @@ public class GuiQuestLines extends GuiScreenCanvas implements IPEventListener, I
                         new GuiRectangle(8, row * 16 + 8, 8, 8, -1),
                         new GuiTextureColored(PresetIcon.ICON_TICK.getTexture(), new GuiColorStatic(0xFF00FF00))));
             }
-            PanelButtonStorage<Map.Entry<UUID, IQuestLine>> btnLine = new PanelButtonStorage<>(
+            PanelButtonStorage<Map.Entry<UUID, IQuestLine>> btnLine = new PanelButtonStorage<Map.Entry<UUID, IQuestLine>>(
                 new GuiRectangle(16, row * 16, listW - 16, 16, 0),
                 1,
-                QuestTranslation.translateQuestLineName(entry),
-                entry);
+                name,
+                entry) {
+
+                @Override
+                public boolean onMouseClick(int mx, int my, int click) {
+                    if (click == 1 && getTransform().contains(mx, my)) {
+                        togglePinned(entry.getKey());
+                        return true;
+                    }
+                    return super.onMouseClick(mx, my, click);
+                }
+            };
             btnLine.setTextAlignment(0);
+            btnLine.setTooltip(buildChapterTooltip(name, entry.getKey(), isPinned));
             addProgressOverlay(entry.getKey(), row, listW - 16);
+            if (isPinned) {
+                cvLines.addPanel(
+                    new PanelGeneric(
+                        new GuiRectangle(16, row * 16 + 2, 2, 12, -1),
+                        new ColorTexture(PresetColor.TEXT_HIGHLIGHT.getColor())));
+            }
             btnLine.setActive(
                 (vis & 4) == 0 && !entry.getKey()
                     .equals(selectedLineId));
@@ -1092,6 +1152,44 @@ public class GuiQuestLines extends GuiScreenCanvas implements IPEventListener, I
 
         cvLines.refreshScrollBounds();
         updateQuestLineScrollbar(row);
+    }
+
+    private List<String> buildChapterTooltip(String name, UUID lineId, boolean isPinned) {
+        List<String> tooltip = new ArrayList<>();
+        tooltip.add(name);
+
+        int[] counts = chapterCounts.get(lineId);
+        if (counts != null && counts[1] > 0) {
+            tooltip.add(
+                EnumChatFormatting.GRAY + QuestTranslation.translate(
+                    "betterquesting.tooltip.quest_line_progress",
+                    counts[0],
+                    counts[1],
+                    String.format("%.0f", counts[0] * 100.0 / counts[1])));
+        }
+        if (counts != null && counts[2] > 0) {
+            tooltip.add(
+                EnumChatFormatting.YELLOW
+                    + QuestTranslation.translate("betterquesting.tooltip.quest_line_claimable", counts[2]));
+        }
+
+        tooltip.add(
+            EnumChatFormatting.DARK_GRAY
+                + QuestTranslation.translate("betterquesting.tooltip.quest_line_" + (isPinned ? "unpin" : "pin")));
+        return tooltip;
+    }
+
+    /** Pins or unpins a quest line at the top of the list, persisting the change to the client config. */
+    private void togglePinned(UUID lineId) {
+        List<String> pinned = new ArrayList<>(Arrays.asList(BQ_Settings.pinnedQuestLines));
+        String id = lineId.toString();
+        if (!pinned.remove(id)) pinned.add(id);
+
+        BQ_Settings.pinnedQuestLines = pinned.toArray(new String[0]);
+        ConfigHandler.config.get(ConfigHandler.CATEGORY_GENERAL, "Pinned quest lines", new String[0])
+            .set(BQ_Settings.pinnedQuestLines);
+        ConfigHandler.config.save();
+        buildChapterList();
     }
 
     private void updateQuestLineScrollbar(int rows) {
@@ -1126,12 +1224,14 @@ public class GuiQuestLines extends GuiScreenCanvas implements IPEventListener, I
     }
 
     /**
-     * Counts a quest line's quests as {completed, total}. Hidden, secret and non-counting quests are excluded; quests
-     * that can no longer be unlocked count as completed.
+     * Counts a quest line's quests as {completed, total, claimable}. Hidden, secret and non-counting quests are
+     * excluded from completed and total; quests that can no longer be unlocked count as completed. Claimable counts
+     * every quest with an unclaimed reward.
      */
     private int[] countCompletion(IQuestLine line, UUID playerUUId) {
         int completed = 0;
         int total = 0;
+        int claimable = 0;
 
         for (Map.Entry<UUID, IQuestLineEntry> entry : line.entrySet()) {
             IQuest quest = QuestingAPI.getAPI(ApiReference.QUEST_DB)
@@ -1143,6 +1243,8 @@ public class GuiQuestLines extends GuiScreenCanvas implements IPEventListener, I
                 continue;
             }
 
+            if (quest.canClaimBasically(mc.thePlayer)) claimable++;
+
             EnumQuestVisibility vis = quest.getProperty(NativeProps.VISIBILITY);
             if (vis == EnumQuestVisibility.HIDDEN || vis == EnumQuestVisibility.SECRET) continue;
             if (!quest.getProperty(NativeProps.COUNT_AS_QUEST)) continue;
@@ -1151,7 +1253,7 @@ public class GuiQuestLines extends GuiScreenCanvas implements IPEventListener, I
             if (quest.isComplete(playerUUId) || !quest.isUnlockable(playerUUId)) completed++;
         }
 
-        return new int[] { completed, total };
+        return new int[] { completed, total, claimable };
     }
 
     /**
@@ -1159,7 +1261,8 @@ public class GuiQuestLines extends GuiScreenCanvas implements IPEventListener, I
      * the active theme's completed quest line colour.
      */
     private void addProgressOverlay(UUID lineId, int row, int width) {
-        float progress = chapterProgress.getOrDefault(lineId, 0F);
+        int[] counts = chapterCounts.get(lineId);
+        float progress = counts != null && counts[1] > 0 ? (float) counts[0] / counts[1] : 0F;
         int fillW = Math.round((width - 4) * progress);
         if (fillW <= 0) return;
 
