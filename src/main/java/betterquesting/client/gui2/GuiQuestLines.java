@@ -68,10 +68,8 @@ import betterquesting.api2.client.gui.panels.lists.CanvasQuestLine;
 import betterquesting.api2.client.gui.panels.lists.CanvasScrolling;
 import betterquesting.api2.client.gui.popups.PopChoiceExt;
 import betterquesting.api2.client.gui.popups.PopContextMenuHoverSub;
-import betterquesting.api2.client.gui.resources.colors.GuiColorAlpha;
 import betterquesting.api2.client.gui.resources.colors.GuiColorPulse;
 import betterquesting.api2.client.gui.resources.colors.GuiColorStatic;
-import betterquesting.api2.client.gui.resources.colors.IGuiColor;
 import betterquesting.api2.client.gui.resources.textures.ColorTexture;
 import betterquesting.api2.client.gui.resources.textures.GuiTextureColored;
 import betterquesting.api2.client.gui.resources.textures.OreDictTexture;
@@ -84,6 +82,8 @@ import betterquesting.api2.utils.Tuple2;
 import betterquesting.client.BookmarkHandler;
 import betterquesting.client.gui2.editors.GuiQuestLinesEditor;
 import betterquesting.client.gui2.editors.designer.GuiDesigner;
+import betterquesting.client.gui2.questlines.PanelButtonQuestLineTab;
+import betterquesting.client.gui2.questlines.TextInputCompat;
 import betterquesting.core.BetterQuesting;
 import betterquesting.handlers.ConfigHandler;
 import betterquesting.network.handlers.NetQuestAction;
@@ -303,10 +303,18 @@ public class GuiQuestLines extends GuiScreenCanvas implements IPEventListener, I
         });
         cvBackground.addPanel(cvChapterTray);
 
-        PanelTextField<String> chapterFilterField = new PanelTextField<>(
+        PanelTextField<String> chapterFilterField = new PanelTextField<String>(
             new GuiTransform(GuiAlign.TOP_EDGE, new GuiPadding(8, 20, 16, -34), 0),
             chapterFilter,
-            FieldFilterString.INSTANCE);
+            FieldFilterString.INSTANCE) {
+
+            @Override
+            public boolean onMouseClick(int mx, int my, int button) {
+                boolean used = super.onMouseClick(mx, my, button);
+                TextInputCompat.setActive(isFocused());
+                return used;
+            }
+        };
         chapterFilterField.setWatermark(QuestTranslation.translate("betterquesting.gui.filter_quest_lines"));
         chapterFilterField.enableClearingOnRightClick(true);
         chapterFilterField.setCallback(text -> {
@@ -874,6 +882,12 @@ public class GuiQuestLines extends GuiScreenCanvas implements IPEventListener, I
     }
 
     @Override
+    public void onGuiClosed() {
+        super.onGuiClosed();
+        TextInputCompat.setActive(false);
+    }
+
+    @Override
     public boolean onMouseRelease(int mx, int my, int click) {
         try {
             return super.onMouseRelease(mx, my, click);
@@ -1079,7 +1093,8 @@ public class GuiQuestLines extends GuiScreenCanvas implements IPEventListener, I
                 ordered.add(chapter);
         }
 
-        int row = 0;
+        int y = 0;
+        boolean inPinnedGroup = false;
         for (Tuple2<Map.Entry<UUID, IQuestLine>, Integer> chapter : ordered) {
             Map.Entry<UUID, IQuestLine> entry = chapter.getFirst();
             int vis = chapter.getSecond();
@@ -1094,10 +1109,18 @@ public class GuiQuestLines extends GuiScreenCanvas implements IPEventListener, I
             boolean isPinned = pinned.contains(
                 entry.getKey()
                     .toString());
+            if (inPinnedGroup && !isPinned) {
+                cvLines.addPanel(
+                    new PanelGeneric(
+                        new GuiRectangle(0, y + 2, listW, 1, 0),
+                        new ColorTexture(PresetColor.GUI_DIVIDER.getColor())));
+                y += 5;
+            }
+            inPinnedGroup = isPinned;
 
             cvLines.addPanel(
                 new PanelGeneric(
-                    new GuiRectangle(0, row * 16, 16, 16, 0),
+                    new GuiRectangle(0, y, 16, 16, 0),
                     new OreDictTexture(
                         1F,
                         entry.getValue()
@@ -1108,38 +1131,27 @@ public class GuiQuestLines extends GuiScreenCanvas implements IPEventListener, I
             if ((vis & 1) > 0) {
                 cvLines.addPanel(
                     new PanelGeneric(
-                        new GuiRectangle(8, row * 16 + 8, 8, 8, -1),
+                        new GuiRectangle(8, y + 8, 8, 8, -1),
                         new GuiTextureColored(PresetIcon.ICON_NOTICE.getTexture(), new GuiColorStatic(0xFFFFFF00))));
             } else if ((vis & 2) > 0) {
                 cvLines.addPanel(
                     new PanelGeneric(
-                        new GuiRectangle(8, row * 16 + 8, 8, 8, -1),
+                        new GuiRectangle(8, y + 8, 8, 8, -1),
                         new GuiTextureColored(PresetIcon.ICON_TICK.getTexture(), new GuiColorStatic(0xFF00FF00))));
             }
-            PanelButtonStorage<Map.Entry<UUID, IQuestLine>> btnLine = new PanelButtonStorage<Map.Entry<UUID, IQuestLine>>(
-                new GuiRectangle(16, row * 16, listW - 16, 16, 0),
+
+            int[] counts = chapterCounts.get(entry.getKey());
+            float progress = counts != null && counts[1] > 0 ? (float) counts[0] / counts[1] : 0F;
+            int btnW = isPinned ? listW - 16 - 12 : listW - 16;
+            PanelButtonQuestLineTab btnLine = new PanelButtonQuestLineTab(
+                new GuiRectangle(16, y, btnW, 16, 0),
                 1,
                 name,
-                entry) {
-
-                @Override
-                public boolean onMouseClick(int mx, int my, int click) {
-                    if (click == 1 && getTransform().contains(mx, my)) {
-                        togglePinned(entry.getKey());
-                        return true;
-                    }
-                    return super.onMouseClick(mx, my, click);
-                }
-            };
+                entry,
+                progress);
+            btnLine.setRightClickAction(() -> togglePinned(entry.getKey()));
             btnLine.setTextAlignment(0);
             btnLine.setTooltip(buildChapterTooltip(name, entry.getKey(), isPinned));
-            addProgressOverlay(entry.getKey(), row, listW - 16);
-            if (isPinned) {
-                cvLines.addPanel(
-                    new PanelGeneric(
-                        new GuiRectangle(16, row * 16 + 2, 2, 12, -1),
-                        new ColorTexture(PresetColor.TEXT_HIGHLIGHT.getColor())));
-            }
             btnLine.setActive(
                 (vis & 4) == 0 && !entry.getKey()
                     .equals(selectedLineId));
@@ -1147,11 +1159,20 @@ public class GuiQuestLines extends GuiScreenCanvas implements IPEventListener, I
             cvLines.addPanel(btnLine);
             btnListRef.add(btnLine);
             btnVisibilityRef.add(vis);
-            row++;
+
+            if (isPinned) {
+                PanelGeneric pin = new PanelGeneric(
+                    new GuiRectangle(listW - 12, y + 2, 12, 12, 0),
+                    PresetIcon.ICON_BOOKMARK.getTexture(),
+                    PresetColor.TEXT_HEADER.getColor());
+                pin.setTooltip(btnLine.getTooltip(16, y));
+                cvLines.addPanel(pin);
+            }
+            y += 16;
         }
 
         cvLines.refreshScrollBounds();
-        updateQuestLineScrollbar(row);
+        updateQuestLineScrollbar(y);
     }
 
     private List<String> buildChapterTooltip(String name, UUID lineId, boolean isPinned) {
@@ -1192,10 +1213,9 @@ public class GuiQuestLines extends GuiScreenCanvas implements IPEventListener, I
         buildChapterList();
     }
 
-    private void updateQuestLineScrollbar(int rows) {
+    private void updateQuestLineScrollbar(int contentHeight) {
         int viewHeight = cvLines.getTransform()
             .getHeight();
-        int contentHeight = rows * 16;
         boolean scrollable = contentHeight > viewHeight;
 
         scLines.setEnabled(scrollable);
@@ -1254,27 +1274,6 @@ public class GuiQuestLines extends GuiScreenCanvas implements IPEventListener, I
         }
 
         return new int[] { completed, total, claimable };
-    }
-
-    /**
-     * Draws a translucent fill and an underline over a sidebar tab, proportional to that quest line's completion, in
-     * the active theme's completed quest line colour.
-     */
-    private void addProgressOverlay(UUID lineId, int row, int width) {
-        int[] counts = chapterCounts.get(lineId);
-        float progress = counts != null && counts[1] > 0 ? (float) counts[0] / counts[1] : 0F;
-        int fillW = Math.round((width - 4) * progress);
-        if (fillW <= 0) return;
-
-        IGuiColor themeColor = PresetColor.QUEST_LINE_COMPLETE.getColor();
-        cvLines.addPanel(
-            new PanelGeneric(
-                new GuiRectangle(18, row * 16 + 2, fillW, 12, -1),
-                new ColorTexture(new GuiColorAlpha(themeColor, 0.2F))));
-        cvLines.addPanel(
-            new PanelGeneric(
-                new GuiRectangle(18, row * 16 + 12, fillW, 2, -1),
-                new ColorTexture(new GuiColorAlpha(themeColor, 0.75F))));
     }
 
     private void computeGlobalCompletion() {
