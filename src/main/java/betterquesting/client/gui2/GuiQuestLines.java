@@ -6,6 +6,7 @@ import static betterquesting.api.storage.BQ_Settings.forceMonochromeText;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -67,6 +68,7 @@ import betterquesting.api2.client.gui.popups.PopChoiceExt;
 import betterquesting.api2.client.gui.popups.PopContextMenuHoverSub;
 import betterquesting.api2.client.gui.resources.colors.GuiColorPulse;
 import betterquesting.api2.client.gui.resources.colors.GuiColorStatic;
+import betterquesting.api2.client.gui.resources.textures.ColorTexture;
 import betterquesting.api2.client.gui.resources.textures.GuiTextureColored;
 import betterquesting.api2.client.gui.resources.textures.OreDictTexture;
 import betterquesting.api2.client.gui.themes.presets.PresetColor;
@@ -110,6 +112,8 @@ public class GuiQuestLines extends GuiScreenCanvas implements IPEventListener, I
     private static UUID selectedLineId = null;
 
     private final List<Tuple2<Map.Entry<UUID, IQuestLine>, Integer>> visChapters = new ArrayList<>();
+    /** Fraction of counted quests completed per visible quest line, as drawn on its sidebar tab. */
+    private final Map<UUID, Float> chapterProgress = new HashMap<>();
 
     private CanvasQuestLine cvQuest;
 
@@ -944,6 +948,7 @@ public class GuiQuestLines extends GuiScreenCanvas implements IPEventListener, I
             .canUserEdit(mc.thePlayer);
         List<Map.Entry<UUID, IQuestLine>> lineList = QuestLineDatabase.INSTANCE.getOrderedEntries();
         this.visChapters.clear();
+        this.chapterProgress.clear();
         UUID playerID = QuestingAPI.getQuestingUUID(mc.thePlayer);
 
         for (Map.Entry<UUID, IQuestLine> entry : lineList) {
@@ -1000,6 +1005,9 @@ public class GuiQuestLines extends GuiScreenCanvas implements IPEventListener, I
             }
 
             visChapters.add(new Tuple2<>(entry, val));
+
+            int[] counts = countCompletion(ql, playerID);
+            chapterProgress.put(entry.getKey(), counts[1] > 0 ? (float) counts[0] / counts[1] : 0F);
         }
 
         if (cvChapterTray.isTrayOpen()) buildChapterList();
@@ -1069,6 +1077,7 @@ public class GuiQuestLines extends GuiScreenCanvas implements IPEventListener, I
                 QuestTranslation.translateQuestLineName(entry),
                 entry);
             btnLine.setTextAlignment(0);
+            addProgressOverlay(entry.getKey(), row, listW - 16, (vis & 2) > 0);
             btnLine.setActive(
                 (vis & 4) == 0 && !entry.getKey()
                     .equals(selectedLineId));
@@ -1103,10 +1112,26 @@ public class GuiQuestLines extends GuiScreenCanvas implements IPEventListener, I
             return;
         }
 
-        questsCompleted = 0;
-        totalQuests = 0;
+        int[] counts = countCompletion(selectedLine, playerUUId);
+        questsCompleted = counts[0];
+        totalQuests = counts[1];
 
-        for (Map.Entry<UUID, IQuestLineEntry> entry : selectedLine.entrySet()) {
+        String completionPercent = totalQuests > 0 ? String.format("%.2f", questsCompleted * 100.0 / totalQuests)
+            : "0.00";
+        completionText.setText(
+            QuestTranslation
+                .translate("betterquesting.title.completion", questsCompleted, totalQuests, completionPercent));
+    }
+
+    /**
+     * Counts a quest line's quests as {completed, total}. Hidden, secret and non-counting quests are excluded; quests
+     * that can no longer be unlocked count as completed.
+     */
+    private int[] countCompletion(IQuestLine line, UUID playerUUId) {
+        int completed = 0;
+        int total = 0;
+
+        for (Map.Entry<UUID, IQuestLineEntry> entry : line.entrySet()) {
             IQuest quest = QuestingAPI.getAPI(ApiReference.QUEST_DB)
                 .get(entry.getKey());
             if (quest == null) {
@@ -1117,25 +1142,31 @@ public class GuiQuestLines extends GuiScreenCanvas implements IPEventListener, I
             }
 
             EnumQuestVisibility vis = quest.getProperty(NativeProps.VISIBILITY);
-            if (vis == EnumQuestVisibility.HIDDEN || vis == EnumQuestVisibility.SECRET) {
-                continue;
-            }
+            if (vis == EnumQuestVisibility.HIDDEN || vis == EnumQuestVisibility.SECRET) continue;
+            if (!quest.getProperty(NativeProps.COUNT_AS_QUEST)) continue;
 
-            if (!quest.getProperty(NativeProps.COUNT_AS_QUEST)) {
-                continue; // excluded from completion count
-            }
-
-            totalQuests++;
-
-            if (quest.isComplete(playerUUId) || !quest.isUnlockable(playerUUId)) {
-                questsCompleted++;
-            }
+            total++;
+            if (quest.isComplete(playerUUId) || !quest.isUnlockable(playerUUId)) completed++;
         }
-        String completionPercent = totalQuests > 0 ? String.format("%.2f", questsCompleted * 100.0 / totalQuests)
-            : "0.00";
-        completionText.setText(
-            QuestTranslation
-                .translate("betterquesting.title.completion", questsCompleted, totalQuests, completionPercent));
+
+        return new int[] { completed, total };
+    }
+
+    /** Draws a translucent fill over a sidebar tab, proportional to that quest line's completion. */
+    private void addProgressOverlay(UUID lineId, int row, int width, boolean allComplete) {
+        float progress = chapterProgress.getOrDefault(lineId, 0F);
+        int fillW = Math.round(width * progress);
+        if (fillW <= 0) return;
+
+        int rgb = allComplete || progress >= 1F ? 0x00FF00 : 0x3FA9F5;
+        cvLines.addPanel(
+            new PanelGeneric(
+                new GuiRectangle(16, row * 16, fillW, 16, -1),
+                new ColorTexture(new GuiColorStatic(0x30000000 | rgb))));
+        cvLines.addPanel(
+            new PanelGeneric(
+                new GuiRectangle(16, row * 16 + 14, fillW, 2, -1),
+                new ColorTexture(new GuiColorStatic(0xC0000000 | rgb))));
     }
 
     private void computeGlobalCompletion() {
