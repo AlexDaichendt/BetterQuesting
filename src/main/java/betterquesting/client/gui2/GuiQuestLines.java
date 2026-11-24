@@ -66,8 +66,10 @@ import betterquesting.api2.client.gui.panels.lists.CanvasQuestLine;
 import betterquesting.api2.client.gui.panels.lists.CanvasScrolling;
 import betterquesting.api2.client.gui.popups.PopChoiceExt;
 import betterquesting.api2.client.gui.popups.PopContextMenuHoverSub;
+import betterquesting.api2.client.gui.resources.colors.GuiColorAlpha;
 import betterquesting.api2.client.gui.resources.colors.GuiColorPulse;
 import betterquesting.api2.client.gui.resources.colors.GuiColorStatic;
+import betterquesting.api2.client.gui.resources.colors.IGuiColor;
 import betterquesting.api2.client.gui.resources.textures.ColorTexture;
 import betterquesting.api2.client.gui.resources.textures.GuiTextureColored;
 import betterquesting.api2.client.gui.resources.textures.OreDictTexture;
@@ -1077,7 +1079,7 @@ public class GuiQuestLines extends GuiScreenCanvas implements IPEventListener, I
                 QuestTranslation.translateQuestLineName(entry),
                 entry);
             btnLine.setTextAlignment(0);
-            addProgressOverlay(entry.getKey(), row, listW - 16, (vis & 2) > 0);
+            addProgressOverlay(entry.getKey(), row, listW - 16);
             btnLine.setActive(
                 (vis & 4) == 0 && !entry.getKey()
                     .equals(selectedLineId));
@@ -1152,21 +1154,24 @@ public class GuiQuestLines extends GuiScreenCanvas implements IPEventListener, I
         return new int[] { completed, total };
     }
 
-    /** Draws a translucent fill over a sidebar tab, proportional to that quest line's completion. */
-    private void addProgressOverlay(UUID lineId, int row, int width, boolean allComplete) {
+    /**
+     * Draws a translucent fill and an underline over a sidebar tab, proportional to that quest line's completion, in
+     * the active theme's completed quest line colour.
+     */
+    private void addProgressOverlay(UUID lineId, int row, int width) {
         float progress = chapterProgress.getOrDefault(lineId, 0F);
-        int fillW = Math.round(width * progress);
+        int fillW = Math.round((width - 4) * progress);
         if (fillW <= 0) return;
 
-        int rgb = allComplete || progress >= 1F ? 0x00FF00 : 0x3FA9F5;
+        IGuiColor themeColor = PresetColor.QUEST_LINE_COMPLETE.getColor();
         cvLines.addPanel(
             new PanelGeneric(
-                new GuiRectangle(16, row * 16, fillW, 16, -1),
-                new ColorTexture(new GuiColorStatic(0x30000000 | rgb))));
+                new GuiRectangle(18, row * 16 + 2, fillW, 12, -1),
+                new ColorTexture(new GuiColorAlpha(themeColor, 0.2F))));
         cvLines.addPanel(
             new PanelGeneric(
-                new GuiRectangle(16, row * 16 + 14, fillW, 2, -1),
-                new ColorTexture(new GuiColorStatic(0xC0000000 | rgb))));
+                new GuiRectangle(18, row * 16 + 12, fillW, 2, -1),
+                new ColorTexture(new GuiColorAlpha(themeColor, 0.75F))));
     }
 
     private void computeGlobalCompletion() {
